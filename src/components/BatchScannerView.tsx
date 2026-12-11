@@ -57,6 +57,7 @@ interface BatchScannerViewProps {
   isSyncingCloud: boolean;
   onSignInCloud: () => void;
   onOpenSummary: () => void;
+  defaultRollQty?: number;
   prefillTarget?: {
     series: CoinSeriesId;
     year?: number;
@@ -101,6 +102,7 @@ export function BatchScannerView({
   isSyncingCloud,
   onSignInCloud,
   onOpenSummary,
+  defaultRollQty = 20,
   prefillTarget,
   onConsumePrefillTarget,
   onSmartMatchImage,
@@ -1112,11 +1114,11 @@ export function BatchScannerView({
                   />
                   <button
                     type="button"
-                    onClick={() => setQuantity((q) => (q === 1 ? 20 : q + 10))}
+                    onClick={() => setQuantity((q) => (q === 1 ? defaultRollQty : q + 10))}
                     title="Bulk roll shortcut"
                     className="min-h-[42px] px-2.5 text-xs font-mono font-bold bg-[#18202F] border-2 border-l-0 border-[#2A3548] text-[#7DD3FC] hover:bg-[#1E293B] whitespace-nowrap cursor-pointer"
                   >
-                    {quantity === 1 ? '×20' : '+10'}
+                    {quantity === 1 ? `×${defaultRollQty}` : '+10'}
                   </button>
                 </div>
               </div>

@@ -274,7 +274,10 @@ export interface EstateSummaryStats {
   }>;
 }
 
-export function summarizeEstate(coins: CoinRecord[]): EstateSummaryStats {
+export function summarizeEstate(
+  coins: CoinRecord[],
+  silverSpotUsd: number = REFERENCE_SILVER_SPOT_USD
+): EstateSummaryStats {
   let totalPieces = 0;
   let sleeperPieces = 0;
   let needsMacroPieces = 0;
@@ -305,9 +308,10 @@ export function summarizeEstate(coins: CoinRecord[]): EstateSummaryStats {
       }
     }
 
-    totalMeltFloor += coin.meltFloor * qty;
-    totalLowEstimate += coin.lowEstimate * qty;
-    totalHighEstimate += coin.highEstimate * qty;
+    const liveMelt = computeMeltFloor(coin.series, coin.year, silverSpotUsd);
+    totalMeltFloor += liveMelt * qty;
+    totalLowEstimate += Math.max(coin.lowEstimate, Math.round(liveMelt)) * qty;
+    totalHighEstimate += Math.max(coin.highEstimate, Math.round(liveMelt)) * qty;
 
     const existing = seriesBuckets.get(coin.series) ?? {
       pieces: 0,
@@ -316,8 +320,8 @@ export function summarizeEstate(coins: CoinRecord[]): EstateSummaryStats {
       sleeperCount: 0,
     };
     existing.pieces += qty;
-    existing.lowTotal += coin.lowEstimate * qty;
-    existing.highTotal += coin.highEstimate * qty;
+    existing.lowTotal += Math.max(coin.lowEstimate, Math.round(liveMelt)) * qty;
+    existing.highTotal += Math.max(coin.highEstimate, Math.round(liveMelt)) * qty;
     if (coin.isSleeper) existing.sleeperCount += qty;
     seriesBuckets.set(coin.series, existing);
   }
@@ -413,3 +417,191 @@ export function buildEstateCsv(coins: CoinRecord[], batchNameById: Record<string
 
   return [headers.map(escape).join(','), ...rows.map((r) => r.join(','))].join('\n');
 }
+
+export interface NotebookLmDossierOptions {
+  coins: CoinRecord[];
+  batches: Array<{ id: string; name: string; locationNote: string }>;
+  silverSpotUsd?: number;
+  generatedDate?: string;
+}
+
+/**
+ * Generates a structured Markdown research dossier tailored for uploading or pasting
+ * as a primary source into NotebookLM (Gemini Notebook).
+ */
+export function buildNotebookLmDossier({
+  coins,
+  batches,
+  silverSpotUsd = REFERENCE_SILVER_SPOT_USD,
+  generatedDate = new Date().toISOString().slice(0, 10),
+}: NotebookLmDossierOptions): string {
+  const stats = summarizeEstate(coins, silverSpotUsd);
+  const batchNameById: Record<string, string> = {};
+  for (const b of batches) batchNameById[b.id] = b.name;
+
+  const priorityCoins = [...coins]
+    .filter((c) => c.triageStatus === 'sleeper_hold' || c.triageStatus === 'needs_macro')
+    .sort((a, b) => b.highEstimate * b.quantity - a.highEstimate * a.quantity);
+
+  const lines: string[] = [
+    `# Mimi’s Keepsake Co. — Papa & Mimi’s Coin Portfolio Dossier`,
+    ``,
+    `- **Exported Date:** ${generatedDate}`,
+    `- **Source Format:** NotebookLM / Gemini Notebook Archival Research Brief`,
+    `- **Reference Silver Spot:** $${silverSpotUsd.toFixed(2)} / troy oz`,
+    ``,
+    `## 1. Executive Portfolio Summary`,
+    ``,
+    `- **Total Cataloged Coins:** ${stats.totalPieces.toLocaleString()} coins across ${stats.uniqueEntries} accession lots and ${batches.length} physical containers`,
+    `- **Pure Silver Content:** ${stats.totalSilverOz} troy oz`,
+    `- **Liquid Silver Melt Floor:** ${formatCurrency(stats.totalMeltFloor)}`,
+    `- **Honest Uncirculated Portfolio Range:** ${formatPriceRange(stats.totalLowEstimate, stats.totalHighEstimate)} (Midpoint: ${formatCurrency(stats.totalMidEstimate)})`,
+    `- **Priority Sleeper Holds:** ${stats.sleeperPieces} coins`,
+    `- **Awaiting 10x Macro Verification:** ${stats.needsMacroPieces} coins`,
+    `- **Bulk Verified Uncirculated:** ${stats.verifiedBulkPieces} coins`,
+    ``,
+    `## 2. Priority Sleeper & Authentication Queue`,
+    ``,
+  ];
+
+  if (priorityCoins.length === 0) {
+    lines.push(`No sleeper holds or macro checks are currently flagged in this archive.`);
+  } else {
+    for (const c of priorityCoins) {
+      const spec = COIN_SERIES_MAP[c.series];
+      const range = formatPriceRange(c.lowEstimate * c.quantity, c.highEstimate * c.quantity);
+      const box = batchNameById[c.batchId] ?? c.batchId;
+      lines.push(
+        `### ${formatDateMint(c.year, c.mintMark)} ${spec?.name ?? c.series} — ${range}`,
+        `- **Status:** ${c.triageStatus === 'sleeper_hold' ? 'Sleeper Hold (Do Not Mix With Bulk)' : 'Needs 10x Macro Verification'}`,
+        `- **Variety:** ${c.varietyName || 'Verify under loupe'}`,
+        `- **Condition Band:** ${c.gradeBand} (${c.luster} luster, ${c.contactMarks} marks, ${c.strike} strike)`,
+        `- **Container:** ${box} (Qty: ${c.quantity})`,
+        `- **Mint Mark Landmark:** ${spec ? `${spec.mintMarkTarget.clockPosition} — ${spec.mintMarkTarget.landmark}` : 'Verify reverse/obverse'}`,
+        `- **Archivist Notes:** ${c.notes || 'None recorded.'}`,
+        ``
+      );
+    }
+  }
+
+  lines.push(`## 3. Portfolio Allocation by 20th-Century Series`, ``);
+  for (const row of stats.bySeries) {
+    lines.push(
+      `- **${row.name}:** ${row.pieces} coins · Honest Range ${formatPriceRange(row.lowTotal, row.highTotal)}${
+        row.sleeperCount > 0 ? ` (${row.sleeperCount} sleeper hold${row.sleeperCount === 1 ? '' : 's'})` : ''
+      }`
+    );
+  }
+
+  lines.push(``, `## 4. Physical Archive Containers (Boxes & Rolls)`, ``);
+  for (const b of batches) {
+    const boxCoins = coins.filter((c) => c.batchId === b.id);
+    const boxStats = summarizeEstate(boxCoins, silverSpotUsd);
+    lines.push(
+      `- **${b.name}** (${b.locationNote || 'No location note'}): ${boxStats.totalPieces} coins, Honest Range ${formatPriceRange(
+        boxStats.totalLowEstimate,
+        boxStats.totalHighEstimate
+      )}, Melt Floor ${formatCurrency(boxStats.totalMeltFloor)}`
+    );
+  }
+
+  lines.push(
+    ``,
+    `## 5. Complete Accession Table`,
+    ``,
+    `| Date & Mint | Series | Box / Roll | Qty | Triage | Condition Band | Extended Range | Notes |`,
+    `| :--- | :--- | :--- | ---: | :--- | :--- | ---: | :--- |`
+  );
+
+  for (const c of coins) {
+    const spec = COIN_SERIES_MAP[c.series];
+    const safeNotes = (c.notes || '').replace(/\|/g, '/').replace(/\n/g, ' ');
+    const safeBox = (batchNameById[c.batchId] ?? c.batchId).replace(/\|/g, '/');
+    lines.push(
+      `| ${formatDateMint(c.year, c.mintMark)} | ${spec?.shortName ?? c.series} | ${safeBox} | ${c.quantity} | ${c.triageStatus} | ${c.gradeBand} | ${formatPriceRange(
+        c.lowEstimate * c.quantity,
+        c.highEstimate * c.quantity
+      )} | ${safeNotes} |`
+    );
+  }
+
+  lines.push(
+    ``,
+    `## 6. Suggested Prompts to Ask Inside NotebookLM`,
+    ``,
+    `1. "Which specific coins in this dossier justify PCGS or NGC grading fees (~$45 each) versus keeping raw?"`,
+    `2. "Draft an itemized dealer bid request email separating our common bulk silver lots from our priority sleepers."`,
+    `3. "Create a family estate briefing summarizing our guaranteed silver melt floor vs. best-case sleeper upside."`,
+    `4. "List every coin flagged for 10x macro verification along with the exact clock position to inspect."`,
+    ``
+  );
+
+  return lines.join('\n');
+}
+
+export interface ArchiveBackupPayload {
+  schemaVersion: 1;
+  exportedAt: string;
+  batches: Array<{
+    id: string;
+    ownerId: string;
+    name: string;
+    locationNote: string;
+    defaultSeries: CoinSeriesId;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+  coins: CoinRecord[];
+}
+
+export function buildArchiveBackupJson(
+  batches: ArchiveBackupPayload['batches'],
+  coins: CoinRecord[]
+): string {
+  const payload: ArchiveBackupPayload = {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    batches,
+    coins,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseArchiveBackupJson(raw: string): ArchiveBackupPayload {
+  const parsed = JSON.parse(raw);
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Array.isArray(parsed.batches) ||
+    !Array.isArray(parsed.coins)
+  ) {
+    throw new Error('Invalid backup file: expected an Assay Ledger JSON export with batches and coins.');
+  }
+
+  const validBatches = parsed.batches.filter(
+    (b: unknown): b is ArchiveBackupPayload['batches'][number] =>
+      Boolean(b) &&
+      typeof (b as Record<string, unknown>).id === 'string' &&
+      typeof (b as Record<string, unknown>).name === 'string'
+  );
+
+  const validCoins = parsed.coins.filter(
+    (c: unknown): c is CoinRecord =>
+      Boolean(c) &&
+      typeof (c as Record<string, unknown>).id === 'string' &&
+      typeof (c as Record<string, unknown>).series === 'string' &&
+      typeof (c as Record<string, unknown>).year === 'number'
+  );
+
+  if (validBatches.length === 0 && validCoins.length === 0) {
+    throw new Error('Backup file contained no valid boxes or coin records.');
+  }
+
+  return {
+    schemaVersion: 1,
+    exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+    batches: validBatches,
+    coins: validCoins,
+  };
+}
+

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { BatchScannerView } from './components/BatchScannerView';
-import { EstateSummaryView } from './components/EstateSummaryView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { OptionsDrawer } from './components/OptionsDrawer';
+import { PortfolioDashboardView } from './components/PortfolioDashboardView';
 import { SleeperGuideView } from './components/SleeperGuideView';
 import {
   SmartMatchView,
@@ -28,6 +30,11 @@ import {
   updateCloudCoinDetails,
 } from './lib/firebase';
 import type { ArchiveBatch, CoinRecord, CoinSeriesId } from './types/coin';
+import {
+  loadPreferences,
+  savePreferences,
+  type AppPreferences,
+} from './types/preferences';
 import { formatDateMint, summarizeEstate } from './utils/numismatics';
 
 const LOCAL_COINS_KEY = 'assay_ledger_coins_v1';
@@ -45,7 +52,10 @@ function loadLocalJson<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('scanner');
+  // Portfolio Dashboard is the first landing view
+  const [activeTab, setActiveTab] = useState<ActiveTab>('portfolio');
+  const [optionsOpen, setOptionsOpen] = useState<boolean>(false);
+  const [preferences, setPreferences] = useState<AppPreferences>(() => loadPreferences());
 
   // Local-first catalog state (works immediately without requiring login)
   const [localBatches, setLocalBatches] = useState<ArchiveBatch[]>(() =>
@@ -77,6 +87,27 @@ export default function App() {
   const batches = useCloudData ? cloudBatches : localBatches;
   const coins = useCloudData ? cloudCoins : localCoins;
 
+  // Apply selected visual theme, PWA status-bar theme-color & scanline toggle
+  useEffect(() => {
+    document.documentElement.dataset.theme = preferences.theme;
+    document.documentElement.dataset.scanlines = preferences.crtScanlines ? 'on' : 'off';
+    const themeColorByTheme: Record<AppPreferences['theme'], string> = {
+      amber: '#091124',
+      ivory: '#F5F1E8',
+      emerald: '#051914',
+      cobalt: '#120B2B',
+    };
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeColorByTheme[preferences.theme] ?? '#091124');
+    }
+    savePreferences(preferences);
+  }, [preferences]);
+
+  const handleUpdatePreferences = useCallback((patch: Partial<AppPreferences>) => {
+    setPreferences((prev) => ({ ...prev, ...patch }));
+  }, []);
+
   // Always start cleanly at the top when switching views
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -93,7 +124,6 @@ export default function App() {
 
   useEffect(() => {
     try {
-      // Strip transient local data URLs only if storage overflows
       window.localStorage.setItem(LOCAL_COINS_KEY, JSON.stringify(localCoins));
     } catch {
       const compact = localCoins.map(({ localImageUrl: _img, ...rest }) => rest);
@@ -298,7 +328,29 @@ export default function App() {
     [user, cloudCoins]
   );
 
-  const summary = useMemo(() => summarizeEstate(coins), [coins]);
+  const handleImportBackup = useCallback(
+    (nextBatches: ArchiveBatch[], nextCoins: CoinRecord[]) => {
+      if (nextBatches.length > 0) {
+        setLocalBatches(nextBatches);
+        setActiveBatchId(nextBatches[0].id);
+      }
+      if (nextCoins.length > 0) {
+        setLocalCoins(nextCoins);
+      }
+    },
+    []
+  );
+
+  const handleResetSampleData = useCallback(() => {
+    setLocalBatches(INITIAL_BATCHES);
+    setLocalCoins(INITIAL_SEED_COINS);
+    setActiveBatchId(INITIAL_BATCHES[0].id);
+  }, []);
+
+  const summary = useMemo(
+    () => summarizeEstate(coins, preferences.silverSpotUsd),
+    [coins, preferences.silverSpotUsd]
+  );
 
   return (
     <div className="min-h-screen text-[#F1F5F9] flex flex-col">
@@ -311,9 +363,36 @@ export default function App() {
           setActiveTab('scanner');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        onOpenOptions={() => setOptionsOpen(true)}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-12">
+        {activeTab === 'portfolio' && (
+          <PortfolioDashboardView
+            coins={coins}
+            batches={batches}
+            preferences={preferences}
+            onChangeTheme={(theme) => handleUpdatePreferences({ theme })}
+            onOpenOptions={() => setOptionsOpen(true)}
+            onStartScanning={(batchId) => {
+              if (batchId) setActiveBatchId(batchId);
+              setActiveTab('scanner');
+            }}
+            onOpenLedger={() => setActiveTab('ledger')}
+            onInspectCoin={(coinId) => {
+              setLedgerFocusCoinId(coinId);
+              setActiveTab('ledger');
+            }}
+            onOpenSmartMatch={() => setActiveTab('match')}
+            cloudUserName={user?.displayName || null}
+            cloudSyncStatus={cloudSyncStatus}
+            cloudError={cloudError}
+            onSignInCloud={handleSignInCloud}
+            onSignOutCloud={handleSignOutCloud}
+            onSyncLocalToCloud={handleSyncLocalToCloud}
+          />
+        )}
+
         {activeTab === 'scanner' && (
           <BatchScannerView
             batches={batches}
@@ -328,7 +407,8 @@ export default function App() {
             cloudUserLabel={user?.displayName || null}
             isSyncingCloud={cloudSyncStatus === 'syncing'}
             onSignInCloud={handleSignInCloud}
-            onOpenSummary={() => setActiveTab('summary')}
+            onOpenSummary={() => setActiveTab('portfolio')}
+            defaultRollQty={preferences.defaultRollQty}
             prefillTarget={scannerPrefill}
             onConsumePrefillTarget={() => setScannerPrefill(null)}
             onSmartMatchImage={(imageUrl, label) => {
@@ -369,6 +449,7 @@ export default function App() {
             onGoToScanner={() => setActiveTab('scanner')}
             initialSelectedCoinId={ledgerFocusCoinId}
             onConsumeInitialSelectedCoin={() => setLedgerFocusCoinId(null)}
+            compactLedger={preferences.compactLedger}
             onOpenSmartMatch={(queryText, imageUrl, imageLabel) => {
               setSmartMatchSeed({
                 id: `seed_${Date.now()}`,
@@ -383,21 +464,19 @@ export default function App() {
         )}
 
         {activeTab === 'guide' && <SleeperGuideView />}
-
-        {activeTab === 'summary' && (
-          <EstateSummaryView
-            coins={coins}
-            batches={batches}
-            cloudUserName={user?.displayName || null}
-            cloudSyncStatus={cloudSyncStatus}
-            cloudError={cloudError}
-            onSignInCloud={handleSignInCloud}
-            onSignOutCloud={handleSignOutCloud}
-            onSyncLocalToCloud={handleSyncLocalToCloud}
-            onOpenLedgerFilter={() => setActiveTab('ledger')}
-          />
-        )}
       </main>
+
+      <OptionsDrawer
+        isOpen={optionsOpen}
+        onClose={() => setOptionsOpen(false)}
+        preferences={preferences}
+        onUpdatePreferences={handleUpdatePreferences}
+        coins={coins}
+        batches={batches}
+        onImportBackup={handleImportBackup}
+        onResetSampleData={handleResetSampleData}
+      />
+      <OfflineIndicator />
     </div>
   );
 }

@@ -34,6 +34,7 @@ interface TroveLedgerViewProps {
   initialSelectedCoinId?: string | null;
   onConsumeInitialSelectedCoin?: () => void;
   onOpenSmartMatch?: (queryText?: string, imageUrl?: string, imageLabel?: string) => void;
+  compactLedger?: boolean;
 }
 
 type TriageFilter = 'all' | TriageStatus;
@@ -54,6 +55,7 @@ export function TroveLedgerView({
   initialSelectedCoinId,
   onConsumeInitialSelectedCoin,
   onOpenSmartMatch,
+  compactLedger = false,
 }: TroveLedgerViewProps) {
   const [triageFilter, setTriageFilter] = useState<TriageFilter>('all');
   const [batchFilter, setBatchFilter] = useState<string>('all');
@@ -338,21 +340,22 @@ export function TroveLedgerView({
                     const spec = COIN_SERIES_MAP[coin.series];
                     const totalLow = coin.lowEstimate * coin.quantity;
                     const totalHigh = coin.highEstimate * coin.quantity;
+                    const cellPad = compactLedger ? 'py-2 px-3.5' : 'py-3 px-4';
                     return (
                       <tr
                         key={coin.id}
                         className="hover:bg-[#192233] transition-colors"
                       >
-                        <td className="py-3 px-4 font-mono tabular-nums font-bold text-[#FBBF24] whitespace-nowrap">
+                        <td className={`${cellPad} font-mono tabular-nums font-bold text-[#FBBF24] whitespace-nowrap`}>
                           {formatDateMint(coin.year, coin.mintMark)}
                         </td>
-                        <td className="py-3 px-4">
+                        <td className={cellPad}>
                           <div className="font-semibold text-[#F1F5F9]">{spec?.name ?? coin.series}</div>
                           <div className="text-xs text-[#94A3B8] truncate max-w-[240px]">
                             {batchNameById[coin.batchId] ?? 'Archive Box'}
                           </div>
                         </td>
-                        <td className="py-3 px-4">
+                        <td className={cellPad}>
                           <div
                             className={`text-xs font-semibold flex items-center gap-1.5 ${
                               coin.triageStatus === 'sleeper_hold'
@@ -373,16 +376,16 @@ export function TroveLedgerView({
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-xs text-[#CBD5E1] whitespace-nowrap">
+                        <td className={`${cellPad} text-xs text-[#CBD5E1] whitespace-nowrap`}>
                           {coin.gradeBand}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-[#F1F5F9]">
+                        <td className={`${cellPad} text-right font-mono tabular-nums font-semibold text-[#F1F5F9]`}>
                           {coin.quantity}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-[#F1F5F9] whitespace-nowrap">
+                        <td className={`${cellPad} text-right font-mono tabular-nums font-bold text-[#F1F5F9] whitespace-nowrap`}>
                           {formatPriceRange(totalLow, totalHigh)}
                         </td>
-                        <td className="py-3 px-4 text-right">
+                        <td className={`${cellPad} text-right`}>
                           <button
                             type="button"
                             onClick={() => setSelectedCoinId(coin.id)}

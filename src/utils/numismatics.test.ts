@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildArchiveBackupJson,
   buildEstateCsv,
+  buildNotebookLmDossier,
   computeMeltFloor,
   evaluateCoinValuation,
   findSleeperVariety,
   getPossibleDieVarieties,
+  parseArchiveBackupJson,
   summarizeEstate,
 } from './numismatics';
-import { INITIAL_SEED_COINS } from '../data/numismaticCatalog';
+import { INITIAL_BATCHES, INITIAL_SEED_COINS } from '../data/numismaticCatalog';
 
 test('sleeper variety detector catches key dates while passing common siblings', () => {
   const keyDime = findSleeperVariety('mercury_dime', 1916, 'D');
@@ -97,6 +100,9 @@ test('estate summary aggregates pieces, silver troy ounces, and valuation ranges
   assert.ok(stats.totalMidEstimate < stats.totalHighEstimate);
   assert.equal(stats.sleeperPieces, 2);
   assert.equal(stats.needsMacroPieces, 2);
+
+  const highSpotStats = summarizeEstate(INITIAL_SEED_COINS, 45);
+  assert.ok(highSpotStats.totalMeltFloor > stats.totalMeltFloor);
 });
 
 test('CSV export properly escapes commas and quotes', () => {
@@ -111,4 +117,26 @@ test('CSV export properly escapes commas and quotes', () => {
   );
   assert.match(csv, /"Album 1, Blue"/);
   assert.match(csv, /"Check ""D"" serif, hold for PCGS"/);
+});
+
+test('NotebookLM dossier includes executive summary, sleeper queue, table, and research prompts', () => {
+  const md = buildNotebookLmDossier({
+    coins: INITIAL_SEED_COINS,
+    batches: INITIAL_BATCHES,
+    silverSpotUsd: 35,
+    generatedDate: '2026-12-11',
+  });
+  assert.match(md, /# Mimi’s Keepsake Co\. — Papa & Mimi’s Coin Portfolio Dossier/);
+  assert.match(md, /\$35\.00 \/ troy oz/);
+  assert.match(md, /1916-D Mercury \(Winged Liberty\) Dime/);
+  assert.match(md, /## 6\. Suggested Prompts to Ask Inside NotebookLM/);
+});
+
+test('JSON archive backup serializes and validates round-trip safely', () => {
+  const json = buildArchiveBackupJson(INITIAL_BATCHES, INITIAL_SEED_COINS);
+  const parsed = parseArchiveBackupJson(json);
+  assert.equal(parsed.batches.length, INITIAL_BATCHES.length);
+  assert.equal(parsed.coins.length, INITIAL_SEED_COINS.length);
+
+  assert.throws(() => parseArchiveBackupJson('{"foo":"bar"}'));
 });
