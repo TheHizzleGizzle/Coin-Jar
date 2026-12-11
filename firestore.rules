@@ -1,0 +1,249 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerRead(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function batchExists(userId, batchId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/batches/$(batchId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId)/batches/$(batchId));
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArchiveBatch(data, userId, batchId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'locationNote', 'defaultSeries', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'locationNote', 'defaultSeries', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == batchId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.locationNote is string
+        && data.locationNote.size() <= 200
+        && data.defaultSeries is string
+        && data.defaultSeries.size() >= 1
+        && data.defaultSeries.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoinRecord(data, userId, coinId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'batchId', 'series', 'year', 'mintMark',
+          'varietyCode', 'varietyName', 'isSleeper', 'triageStatus',
+          'luster', 'contactMarks', 'strike', 'gradeBand',
+          'lowEstimate', 'highEstimate', 'meltFloor', 'quantity',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'batchId', 'series', 'year', 'mintMark',
+          'varietyCode', 'varietyName', 'isSleeper', 'triageStatus',
+          'luster', 'contactMarks', 'strike', 'gradeBand',
+          'lowEstimate', 'highEstimate', 'meltFloor', 'quantity',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == coinId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.batchId)
+        && data.series is string
+        && data.series.size() >= 1
+        && data.series.size() <= 40
+        && data.year is number
+        && data.year >= 1878
+        && data.year <= 2005
+        && data.mintMark is string
+        && data.mintMark.size() >= 1
+        && data.mintMark.size() <= 12
+        && data.varietyCode is string
+        && data.varietyCode.size() <= 40
+        && data.varietyName is string
+        && data.varietyName.size() <= 120
+        && data.isSleeper is bool
+        && data.triageStatus in ['bulk_verified', 'needs_macro', 'sleeper_hold']
+        && data.luster in ['cleaned', 'satin', 'blazing']
+        && data.contactMarks in ['heavy', 'light', 'clean']
+        && data.strike in ['soft', 'average', 'sharp']
+        && data.gradeBand is string
+        && data.gradeBand.size() >= 1
+        && data.gradeBand.size() <= 40
+        && data.lowEstimate is number
+        && data.lowEstimate >= 0
+        && data.lowEstimate <= 5000000
+        && data.highEstimate is number
+        && data.highEstimate >= data.lowEstimate
+        && data.highEstimate <= 5000000
+        && data.meltFloor is number
+        && data.meltFloor >= 0
+        && data.meltFloor <= 500000
+        && data.quantity is number
+        && data.quantity >= 1
+        && data.quantity <= 5000
+        && data.notes is string
+        && data.notes.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isOwnerRead(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // --- Subcollection: /users/{userId}/batches/{batchId} ---
+      match /batches/{batchId} {
+        allow get: if isOwnerRead(userId) && isValidId(userId) && isValidId(batchId);
+        allow list: if isOwnerRead(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(batchId)
+          && isValidArchiveBatch(incoming(), userId, batchId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(batchId)
+          && isValidArchiveBatch(incoming(), userId, batchId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'locationNote', 'defaultSeries', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['locationNote', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(batchId);
+      }
+
+      // --- Subcollection: /users/{userId}/coins/{coinId} ---
+      match /coins/{coinId} {
+        allow get: if isOwnerRead(userId) && isValidId(userId) && isValidId(coinId);
+        allow list: if isOwnerRead(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(coinId)
+          && isValidCoinRecord(incoming(), userId, coinId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && batchExists(userId, incoming().batchId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(coinId)
+          && isValidCoinRecord(incoming(), userId, coinId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && (
+            // Action: Triage Status Update
+            incoming().diff(existing()).affectedKeys().hasOnly(['triageStatus', 'updatedAt'])
+            // Action: Quantity Adjust
+            || incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt'])
+            // Action: Condition & Valuation Recalibration
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'luster', 'contactMarks', 'strike', 'gradeBand',
+              'lowEstimate', 'highEstimate', 'meltFloor', 'triageStatus', 'notes', 'updatedAt'
+            ])
+            // Action: Full Attribution / Notes Edit
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'batchId', 'series', 'year', 'mintMark', 'varietyCode', 'varietyName',
+                'isSleeper', 'triageStatus', 'luster', 'contactMarks', 'strike',
+                'gradeBand', 'lowEstimate', 'highEstimate', 'meltFloor', 'quantity',
+                'notes', 'updatedAt'
+              ])
+              && batchExists(userId, incoming().batchId)
+            )
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(coinId);
+      }
+    }
+  }
+}

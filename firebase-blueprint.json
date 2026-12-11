@@ -1,0 +1,204 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private archivist profile anchoring personal coin batches and catalog records.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "ArchiveBatch": {
+      "title": "ArchiveBatch",
+      "description": "A physical coin roll, estate box, or album folder being sorted in bulk.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "locationNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "defaultSeries": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "locationNote", "defaultSeries", "createdAt", "updatedAt"]
+    },
+    "CoinRecord": {
+      "title": "CoinRecord",
+      "description": "A cataloged 20th-century US coin entry with condition observations and honest price band.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "batchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "series": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "year": {
+          "type": "number"
+        },
+        "mintMark": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "varietyCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "varietyName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "isSleeper": {
+          "type": "boolean"
+        },
+        "triageStatus": {
+          "type": "string",
+          "enum": ["bulk_verified", "needs_macro", "sleeper_hold"]
+        },
+        "luster": {
+          "type": "string",
+          "enum": ["cleaned", "satin", "blazing"]
+        },
+        "contactMarks": {
+          "type": "string",
+          "enum": ["heavy", "light", "clean"]
+        },
+        "strike": {
+          "type": "string",
+          "enum": ["soft", "average", "sharp"]
+        },
+        "gradeBand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "lowEstimate": {
+          "type": "number"
+        },
+        "highEstimate": {
+          "type": "number"
+        },
+        "meltFloor": {
+          "type": "number"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "batchId",
+        "series",
+        "year",
+        "mintMark",
+        "varietyCode",
+        "varietyName",
+        "isSleeper",
+        "triageStatus",
+        "luster",
+        "contactMarks",
+        "strike",
+        "gradeBand",
+        "lowEstimate",
+        "highEstimate",
+        "meltFloor",
+        "quantity",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private archivist root document owned strictly by the authenticated user."
+    },
+    "/users/{userId}/batches/{batchId}": {
+      "schema": { "$ref": "#/entities/ArchiveBatch" },
+      "description": "Named estate boxes, bank rolls, and albums belonging to the archivist."
+    },
+    "/users/{userId}/coins/{coinId}": {
+      "schema": { "$ref": "#/entities/CoinRecord" },
+      "description": "Cataloged coins synced across smartphone and web for the archivist."
+    }
+  }
+}

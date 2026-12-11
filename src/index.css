@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Silkscreen", "IBM Plex Mono", monospace;
+  --font-sans: "Chakra Petch", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #0B0E14;
+    color: #F1F5F9;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #0B0E14;
+    background-image: radial-gradient(rgba(56, 189, 248, 0.11) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+
+  h1, h2, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    letter-spacing: -0.02em;
+  }
+
+  button, a, input, select, textarea {
+    outline-color: #F59E0B;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pixel-panel {
+  background-color: #131924;
+  border: 2px solid #2A3548;
+  box-shadow: 4px 4px 0px 0px #05070B;
+}
+
+.pixel-inset {
+  background-color: #090C12;
+  border: 2px solid #232E40;
+}
+
+.pixel-btn-amber {
+  background-color: #F59E0B;
+  color: #0B0E14;
+  border: 2px solid #FDE68A;
+  box-shadow: 3px 3px 0px 0px #05070B;
+  transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+}
+
+.pixel-btn-amber:hover {
+  background-color: #FBBF24;
+}
+
+.pixel-btn-amber:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px 0px #05070B;
+}
+
+.pixel-btn-ghost {
+  background-color: #18202F;
+  color: #E2E8F0;
+  border: 2px solid #334155;
+  box-shadow: 2px 2px 0px 0px #05070B;
+  transition: transform 80ms ease, box-shadow 80ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.pixel-btn-ghost:hover {
+  border-color: #64748B;
+  background-color: #1E293B;
+}
+
+.pixel-btn-ghost:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0px 0px #05070B;
+}
+
+.crt-scanlines {
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.16) 0px,
+    rgba(0, 0, 0, 0.16) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+.pixel-bar-amber {
+  background-image: repeating-linear-gradient(
+    90deg,
+    #F59E0B 0px,
+    #F59E0B 8px,
+    #090C12 8px,
+    #090C12 10px
+  );
+}
+
+.pixel-bar-cyan {
+  background-image: repeating-linear-gradient(
+    90deg,
+    #38BDF8 0px,
+    #38BDF8 8px,
+    #090C12 8px,
+    #090C12 10px
+  );
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

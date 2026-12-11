@@ -1,0 +1,6 @@
+{
+  "name": "Assay Ledger",
+  "description": "High-speed smartphone and web numismatic cataloging app for family archivists sorting inherited uncirculated 20th-century US coins.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
