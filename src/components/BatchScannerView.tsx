@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Camera,
   Check,
+  ChevronRight,
   Cloud,
   Crosshair,
   FolderPlus,
@@ -34,6 +35,8 @@ import type {
   SpecimenPreset,
   StrikeRating,
   TriageStatus,
+  VaultCollection,
+  VaultProfile,
 } from '../types/coin';
 import {
   evaluateCoinValuation,
@@ -42,12 +45,22 @@ import {
   formatPriceRange,
   getPossibleDieVarieties,
 } from '../utils/numismatics';
+import { getBatchHierarchyPath } from '../utils/vaultHierarchy';
 
 interface BatchScannerViewProps {
+  profiles: VaultProfile[];
+  collections: VaultCollection[];
   batches: ArchiveBatch[];
   activeBatchId: string;
   onSelectBatch: (batchId: string) => void;
-  onCreateBatch: (name: string, locationNote: string, defaultSeries: CoinSeriesId) => void;
+  onCreateBatch: (
+    profileId: string,
+    collectionId: string,
+    name: string,
+    locationNote: string,
+    defaultSeries: CoinSeriesId
+  ) => void;
+  onQuickStartVault: () => string;
   onLogCoin: (coin: Omit<CoinRecord, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => void;
   onUndoLastLog: () => void;
   canUndo: boolean;
@@ -89,10 +102,13 @@ const STRIKE_OPTIONS: Array<{ id: StrikeRating; label: string; hint: string }> =
 ];
 
 export function BatchScannerView({
+  profiles,
+  collections,
   batches,
   activeBatchId,
   onSelectBatch,
   onCreateBatch,
+  onQuickStartVault,
   onLogCoin,
   onUndoLastLog,
   canUndo,
@@ -374,14 +390,36 @@ export function BatchScannerView({
     e.target.value = '';
   };
 
+  const activeBatch = batches.find((b) => b.id === activeBatchId) ?? batches[0] ?? null;
+  const activeHierarchy = useMemo(
+    () =>
+      activeBatch
+        ? getBatchHierarchyPath(activeBatch.id, profiles, collections, batches)
+        : { profile: profiles[0] ?? null, collection: collections[0] ?? null, batch: null, breadcrumb: 'No box selected' },
+    [activeBatch, profiles, collections, batches]
+  );
+
+  const selectedProfileId = activeHierarchy.profile?.id ?? profiles[0]?.id ?? '';
+  const profileCollections = useMemo(
+    () => collections.filter((c) => c.profileId === selectedProfileId),
+    [collections, selectedProfileId]
+  );
+  const selectedCollectionId =
+    activeHierarchy.collection?.id ?? profileCollections[0]?.id ?? '';
+  const collectionBatches = useMemo(
+    () => batches.filter((b) => b.collectionId === selectedCollectionId),
+    [batches, selectedCollectionId]
+  );
+
   const submitCurrentCoin = useCallback(
     (overrideTriage?: TriageStatus) => {
       const clampedYear = Math.max(spec.startYear, Math.min(spec.endYear, Math.round(year || spec.startYear)));
       const clampedQty = Math.max(1, Math.min(5000, Math.round(quantity || 1)));
       const finalTriage: TriageStatus = overrideTriage ?? valuation.recommendedTriage;
+      const targetBatchId = activeBatch?.id || onQuickStartVault();
 
       onLogCoin({
-        batchId: activeBatchId,
+        batchId: targetBatchId,
         series,
         year: clampedYear,
         mintMark,
@@ -398,6 +436,7 @@ export function BatchScannerView({
         meltFloor: valuation.meltFloor,
         quantity: clampedQty,
         notes: notes.trim(),
+        isDemo: false,
         localImageUrl: captureMode === 'upload' && uploadedImageUrl ? uploadedImageUrl : activeDisplayImage,
       });
 
@@ -410,7 +449,8 @@ export function BatchScannerView({
       quantity,
       valuation,
       onLogCoin,
-      activeBatchId,
+      activeBatch,
+      onQuickStartVault,
       series,
       mintMark,
       varietyCode,
@@ -435,50 +475,111 @@ export function BatchScannerView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [submitCurrentCoin]);
 
+  const handleProfileSelect = (nextProfileId: string) => {
+    const nextColls = collections.filter((c) => c.profileId === nextProfileId);
+    const firstBatch = batches.find(
+      (b) => b.profileId === nextProfileId && (nextColls.length === 0 || b.collectionId === nextColls[0].id)
+    ) ?? batches.find((b) => b.profileId === nextProfileId);
+    if (firstBatch) onSelectBatch(firstBatch.id);
+  };
+
+  const handleCollectionSelect = (nextCollectionId: string) => {
+    const firstBatch = batches.find((b) => b.collectionId === nextCollectionId);
+    if (firstBatch) onSelectBatch(firstBatch.id);
+  };
+
   const handleCreateBatchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newBatchName.trim();
     if (!trimmed) return;
-    onCreateBatch(trimmed, newBatchNote.trim(), series);
+    if (!selectedProfileId || !selectedCollectionId) {
+      onQuickStartVault();
+      setShowNewBatchForm(false);
+      return;
+    }
+    onCreateBatch(selectedProfileId, selectedCollectionId, trimmed, newBatchNote.trim(), series);
     setNewBatchName('');
     setNewBatchNote('');
     setShowNewBatchForm(false);
   };
 
-  const activeBatch = batches.find((b) => b.id === activeBatchId) ?? batches[0];
-
   return (
     <div className="space-y-5">
-      {/* Operational Utility Strip */}
+      {/* Operational Hierarchy Bar: Profile › Collection › Box */}
       <section
-        aria-label="Active batch controls"
+        aria-label="Active vault hierarchy controls"
         className="pixel-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3"
       >
-        <div className="flex flex-wrap items-center gap-3 min-w-0">
-          <label htmlFor="active-batch-select" className="text-xs font-semibold text-[#94A3B8] whitespace-nowrap">
-            Active Box / Roll
-          </label>
-          <select
-            id="active-batch-select"
-            value={activeBatchId}
-            onChange={(e) => onSelectBatch(e.target.value)}
-            className="min-h-[38px] max-w-[260px] sm:max-w-[320px] truncate text-sm font-medium text-[#F1F5F9] pixel-inset px-3 py-1.5"
-          >
-            {batches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => setShowNewBatchForm((prev) => !prev)}
-            className="pixel-btn-ghost min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#FBBF24] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
-            New Box
-          </button>
-        </div>
+        {batches.length === 0 ? (
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <span className="text-xs sm:text-sm text-[#CBD5E1]">
+              Vault is clean — create your first box or log a coin to start automatically.
+            </span>
+            <button
+              type="button"
+              onClick={() => onQuickStartVault()}
+              className="pixel-btn-amber min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 font-display text-xs font-bold whitespace-nowrap cursor-pointer"
+            >
+              <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              Create Starter Vault
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <select
+              aria-label="Active vault profile"
+              value={selectedProfileId}
+              onChange={(e) => handleProfileSelect(e.target.value)}
+              className="min-h-[36px] max-w-[165px] truncate text-xs sm:text-sm font-semibold text-[#7DD3FC] pixel-inset px-2.5 py-1"
+            >
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+
+            <ChevronRight className="w-3.5 h-3.5 text-[#64748B] shrink-0" aria-hidden="true" />
+
+            <select
+              aria-label="Active collection"
+              value={selectedCollectionId}
+              onChange={(e) => handleCollectionSelect(e.target.value)}
+              className="min-h-[36px] max-w-[175px] truncate text-xs sm:text-sm font-medium text-[#E2E8F0] pixel-inset px-2.5 py-1"
+            >
+              {profileCollections.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+
+            <ChevronRight className="w-3.5 h-3.5 text-[#64748B] shrink-0" aria-hidden="true" />
+
+            <select
+              id="active-batch-select"
+              aria-label="Active box or roll"
+              value={activeBatch?.id ?? ''}
+              onChange={(e) => onSelectBatch(e.target.value)}
+              className="min-h-[36px] max-w-[230px] truncate text-xs sm:text-sm font-semibold text-[#FBBF24] pixel-inset px-2.5 py-1"
+            >
+              {(collectionBatches.length > 0 ? collectionBatches : batches).map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setShowNewBatchForm((prev) => !prev)}
+              className="pixel-btn-ghost min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#FBBF24] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              New Box
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-4 text-xs text-[#94A3B8]">
           <span className="font-mono tabular-nums">
@@ -517,7 +618,7 @@ export function BatchScannerView({
         >
           <div className="flex-1">
             <label htmlFor="new-batch-name" className="block text-xs font-medium text-[#94A3B8] mb-1">
-              Box or Roll Name
+              Box or Roll Name (in {activeHierarchy.collection?.name ?? 'Collection'})
             </label>
             <input
               id="new-batch-name"
@@ -572,7 +673,7 @@ export function BatchScannerView({
             <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate">
               Logged <strong className="font-semibold text-[#F1F5F9]">{lastLoggedLabel}</strong> into{' '}
-              {activeBatch?.name ?? 'archive'}
+              {activeHierarchy.breadcrumb}
             </span>
           </div>
           {canUndo && (

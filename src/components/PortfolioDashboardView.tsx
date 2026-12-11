@@ -11,7 +11,6 @@ import {
   Eye,
   FileJson,
   FileSpreadsheet,
-  FolderOpen,
   LogOut,
   Palette,
   ShieldAlert,
@@ -21,7 +20,13 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { COIN_SERIES_MAP } from '../data/numismaticCatalog';
-import type { ArchiveBatch, CoinRecord } from '../types/coin';
+import type {
+  ArchiveBatch,
+  CoinRecord,
+  CoinSeriesId,
+  VaultCollection,
+  VaultProfile,
+} from '../types/coin';
 import {
   THEME_OPTIONS,
   type AppPreferences,
@@ -36,7 +41,13 @@ import {
   formatPriceRange,
   summarizeEstate,
 } from '../utils/numismatics';
+import {
+  filterCoinsByHierarchy,
+  type DemoInventorySummary,
+} from '../utils/vaultHierarchy';
+import { DemoDataBanner } from './DemoDataBanner';
 import { PWAInstallButton } from './PWAInstallButton';
+import { VaultHierarchyPanel } from './VaultHierarchyPanel';
 
 const VAULT_HERO_IMAGE = '/src/assets/images/vault_hero_banner_1797009061987.jpg';
 
@@ -51,13 +62,32 @@ const RING_PALETTE = [
 ];
 
 interface PortfolioDashboardViewProps {
-  coins: CoinRecord[];
+  profiles: VaultProfile[];
+  collections: VaultCollection[];
   batches: ArchiveBatch[];
+  coins: CoinRecord[];
+  demoSummary: DemoInventorySummary;
+  demoClearedMessage: string | null;
+  onClearDemoData: () => void;
+  onLoadSampleDemo: () => void;
+  onQuickStartVault: () => void;
+  onCreateProfile: (name: string, relationshipNote: string) => void;
+  onDeleteProfile: (profileId: string) => void;
+  onCreateCollection: (profileId: string, name: string, description: string) => void;
+  onDeleteCollection: (collectionId: string) => void;
+  onCreateBatch: (
+    profileId: string,
+    collectionId: string,
+    name: string,
+    locationNote: string,
+    defaultSeries: CoinSeriesId
+  ) => void;
+  onDeleteBatch: (batchId: string) => void;
   preferences: AppPreferences;
   onChangeTheme: (theme: AppThemeId) => void;
   onOpenOptions: () => void;
   onStartScanning: (batchId?: string) => void;
-  onOpenLedger: () => void;
+  onOpenLedger: (scope?: { profileId?: string; collectionId?: string; batchId?: string }) => void;
   onInspectCoin: (coinId: string) => void;
   onOpenSmartMatch: () => void;
   cloudUserName: string | null;
@@ -79,8 +109,21 @@ function triggerDownload(content: string, filename: string, mimeType: string) {
 }
 
 export function PortfolioDashboardView({
-  coins,
+  profiles,
+  collections,
   batches,
+  coins,
+  demoSummary,
+  demoClearedMessage,
+  onClearDemoData,
+  onLoadSampleDemo,
+  onQuickStartVault,
+  onCreateProfile,
+  onDeleteProfile,
+  onCreateCollection,
+  onDeleteCollection,
+  onCreateBatch,
+  onDeleteBatch,
   preferences,
   onChangeTheme,
   onOpenOptions,
@@ -98,10 +141,35 @@ export function PortfolioDashboardView({
   const [copiedNotebook, setCopiedNotebook] = useState(false);
   const [showDossierPreview, setShowDossierPreview] = useState(false);
   const [focusedSeries, setFocusedSeries] = useState<string | null>(null);
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+
+  const activeProfile = useMemo(
+    () => (selectedProfileId ? profiles.find((p) => p.id === selectedProfileId) ?? null : null),
+    [profiles, selectedProfileId]
+  );
+
+  const scopedCoins = useMemo(
+    () =>
+      activeProfile
+        ? filterCoinsByHierarchy(coins, batches, { profileId: activeProfile.id })
+        : coins,
+    [coins, batches, activeProfile]
+  );
+
+  const scopedBatches = useMemo(
+    () => (activeProfile ? batches.filter((b) => b.profileId === activeProfile.id) : batches),
+    [batches, activeProfile]
+  );
+
+  const scopedCollections = useMemo(
+    () =>
+      activeProfile ? collections.filter((c) => c.profileId === activeProfile.id) : collections,
+    [collections, activeProfile]
+  );
 
   const stats = useMemo(
-    () => summarizeEstate(coins, preferences.silverSpotUsd),
-    [coins, preferences.silverSpotUsd]
+    () => summarizeEstate(scopedCoins, preferences.silverSpotUsd),
+    [scopedCoins, preferences.silverSpotUsd]
   );
 
   const batchNameById = useMemo(() => {
@@ -111,28 +179,22 @@ export function PortfolioDashboardView({
   }, [batches]);
 
   const topPriorityCoins = useMemo(() => {
-    return [...coins]
+    return [...scopedCoins]
       .filter((c) => c.triageStatus === 'sleeper_hold' || c.triageStatus === 'needs_macro')
       .sort((a, b) => b.highEstimate * b.quantity - a.highEstimate * a.quantity)
       .slice(0, 4);
-  }, [coins]);
-
-  const boxRollups = useMemo(() => {
-    return batches.map((batch) => {
-      const boxCoins = coins.filter((c) => c.batchId === batch.id);
-      const boxStats = summarizeEstate(boxCoins, preferences.silverSpotUsd);
-      return { batch, stats: boxStats };
-    });
-  }, [batches, coins, preferences.silverSpotUsd]);
+  }, [scopedCoins]);
 
   const notebookDossier = useMemo(
     () =>
       buildNotebookLmDossier({
-        coins,
-        batches,
+        coins: scopedCoins,
+        batches: scopedBatches,
+        profiles: activeProfile ? [activeProfile] : profiles,
+        collections: scopedCollections,
         silverSpotUsd: preferences.silverSpotUsd,
       }),
-    [coins, batches, preferences.silverSpotUsd]
+    [scopedCoins, scopedBatches, activeProfile, profiles, scopedCollections, preferences.silverSpotUsd]
   );
 
   // Compute interactive SVG Vault Allocation Ring arcs
@@ -183,19 +245,44 @@ export function PortfolioDashboardView({
   };
 
   const handleDownloadCsv = () => {
-    const csv = buildEstateCsv(coins, batchNameById);
+    const csv = buildEstateCsv(scopedCoins, batchNameById);
     const stamp = new Date().toISOString().slice(0, 10);
     triggerDownload(csv, `mimis-keepsake-co-portfolio-${stamp}.csv`, 'text/csv;charset=utf-8;');
   };
 
   const handleDownloadBackupJson = () => {
-    const json = buildArchiveBackupJson(batches, coins);
+    const json = buildArchiveBackupJson(batches, coins, profiles, collections);
     const stamp = new Date().toISOString().slice(0, 10);
     triggerDownload(json, `mimis-keepsake-co-backup-${stamp}.json`, 'application/json;charset=utf-8;');
   };
 
   return (
     <div className="space-y-6">
+      {/* Prominent 1-Tap Demo Data Clearing Notice */}
+      <DemoDataBanner demoSummary={demoSummary} onClearDemoData={onClearDemoData} />
+
+      {/* Confirmation Notice After Clearing Demo Data */}
+      {demoClearedMessage && !demoSummary.hasAny && (
+        <div
+          role="status"
+          className="rounded-2xl border border-[#34D399]/50 bg-[#082218]/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-[#D1FAE5]"
+        >
+          <div className="flex items-center gap-2">
+            <Check className="w-4 h-4 text-[#34D399] shrink-0" aria-hidden="true" />
+            <span>{demoClearedMessage}</span>
+          </div>
+          {profiles.length === 0 && (
+            <button
+              type="button"
+              onClick={onQuickStartVault}
+              className="pixel-btn-amber min-h-[34px] px-3.5 py-1 font-display text-xs font-bold cursor-pointer"
+            >
+              Create First Vault
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Luminous Vault Hero Stage */}
       <section
         aria-label="Estate portfolio overview hero"
@@ -217,13 +304,19 @@ export function PortfolioDashboardView({
           {/* Left 7 cols: Headline, Valuation Range & Primary Actions */}
           <div className="lg:col-span-7 space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium hero-dark-subtext-preserve">
-              <span>Papa &amp; Mimi’s Coin Vault</span>
+              <span>{activeProfile ? activeProfile.name : 'Papa & Mimi’s Coin Vault'}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
                 {stats.totalPieces.toLocaleString()} coins
               </span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">{batches.length} containers</span>
+              <span className="font-mono tabular-nums">
+                {scopedCollections.length} {scopedCollections.length === 1 ? 'collection' : 'collections'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {scopedBatches.length} {scopedBatches.length === 1 ? 'box' : 'boxes'}
+              </span>
             </div>
 
             <div className="space-y-2">
@@ -231,8 +324,9 @@ export function PortfolioDashboardView({
                 Mimi’s Keepsake Co.
               </h1>
               <p className="text-sm hero-dark-subtext-preserve max-w-xl leading-relaxed">
-                Separating liquid silver melt floors from honest uncirculated valuation ranges and
-                high-priority sleeper holds across every box and roll from Papa &amp; Mimi’s vault.
+                Organize family coins cleanly by Profile, Collection, and Box while separating
+                liquid silver melt floors from honest uncirculated ranges and high-priority sleeper
+                holds.
               </p>
             </div>
 
@@ -264,7 +358,7 @@ export function PortfolioDashboardView({
                 className="pixel-btn-amber min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 font-display text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer"
               >
                 <Camera className="w-4 h-4" aria-hidden="true" />
-                Scan Next Coin
+                {stats.totalPieces === 0 ? 'Scan First Coin' : 'Scan Next Coin'}
               </button>
               <button
                 type="button"
@@ -341,7 +435,9 @@ export function PortfolioDashboardView({
                   <span className="text-[10px] hero-dark-subtext-preserve leading-tight mt-0.5 truncate max-w-[92px]">
                     {activeRingRow
                       ? COIN_SERIES_MAP[activeRingRow.series]?.shortName ?? activeRingRow.name
-                      : 'Midpoint Est.'}
+                      : stats.totalPieces === 0
+                        ? 'Empty Vault'
+                        : 'Midpoint Est.'}
                   </span>
                 </div>
               </div>
@@ -350,37 +446,43 @@ export function PortfolioDashboardView({
                 <div className="text-xs font-display font-bold hero-dark-text-preserve mb-2">
                   Value Mix by Series
                 </div>
-                {ringSegments.slice(0, 4).map((seg) => {
-                  const isFocused = focusedSeries === seg.series;
-                  return (
-                    <button
-                      key={seg.series}
-                      type="button"
-                      onMouseEnter={() => setFocusedSeries(seg.series)}
-                      onMouseLeave={() => setFocusedSeries(null)}
-                      onClick={() =>
-                        setFocusedSeries((prev) => (prev === seg.series ? null : seg.series))
-                      }
-                      className={`w-full flex items-center justify-between gap-2 text-left px-2 py-1 rounded-lg transition-colors cursor-pointer ${
-                        isFocused ? 'bg-white/12' : 'hover:bg-white/8'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: seg.color }}
-                          aria-hidden="true"
-                        />
-                        <span className="text-xs hero-dark-text-preserve truncate">
-                          {COIN_SERIES_MAP[seg.series]?.shortName ?? seg.name}
+                {ringSegments.length === 0 ? (
+                  <p className="text-xs hero-dark-subtext-preserve leading-relaxed">
+                    Scan coins into your boxes to populate your live series breakdown ring.
+                  </p>
+                ) : (
+                  ringSegments.slice(0, 4).map((seg) => {
+                    const isFocused = focusedSeries === seg.series;
+                    return (
+                      <button
+                        key={seg.series}
+                        type="button"
+                        onMouseEnter={() => setFocusedSeries(seg.series)}
+                        onMouseLeave={() => setFocusedSeries(null)}
+                        onClick={() =>
+                          setFocusedSeries((prev) => (prev === seg.series ? null : seg.series))
+                        }
+                        className={`w-full flex items-center justify-between gap-2 text-left px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                          isFocused ? 'bg-white/12' : 'hover:bg-white/8'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: seg.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="text-xs hero-dark-text-preserve truncate">
+                            {COIN_SERIES_MAP[seg.series]?.shortName ?? seg.name}
+                          </span>
                         </span>
-                      </span>
-                      <span className="font-mono tabular-nums text-[11px] font-semibold hero-dark-subtext-preserve shrink-0">
-                        {seg.pct}%
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span className="font-mono tabular-nums text-[11px] font-semibold hero-dark-subtext-preserve shrink-0">
+                          {seg.pct}%
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
               </div>
             </div>
           </div>
@@ -418,7 +520,8 @@ export function PortfolioDashboardView({
             {stats.totalPieces.toLocaleString()} coins
           </div>
           <div className="text-xs text-[#A8B5C8] font-mono tabular-nums">
-            {stats.uniqueEntries} lots across {batches.length} containers
+            {stats.uniqueEntries} lots across {scopedBatches.length}{' '}
+            {scopedBatches.length === 1 ? 'box' : 'boxes'}
           </div>
         </div>
 
@@ -435,8 +538,29 @@ export function PortfolioDashboardView({
 
       {/* Main 12-Col Portfolio Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN (7 cols): Sleeper Spotlight, Series Allocation & Physical Containers */}
+        {/* LEFT COLUMN (7 cols): Vault Hierarchy, Sleeper Spotlight & Series Allocation */}
         <div className="lg:col-span-7 space-y-6">
+          {/* Structured Vault Hierarchy: Profile -> Collection -> Boxes */}
+          <VaultHierarchyPanel
+            profiles={profiles}
+            collections={collections}
+            batches={batches}
+            coins={coins}
+            silverSpotUsd={preferences.silverSpotUsd}
+            selectedProfileId={selectedProfileId}
+            onSelectProfile={setSelectedProfileId}
+            onCreateProfile={onCreateProfile}
+            onDeleteProfile={onDeleteProfile}
+            onCreateCollection={onCreateCollection}
+            onDeleteCollection={onDeleteCollection}
+            onCreateBatch={onCreateBatch}
+            onDeleteBatch={onDeleteBatch}
+            onStartScanning={onStartScanning}
+            onOpenLedgerForScope={(scope) => onOpenLedger(scope)}
+            onQuickStartVault={onQuickStartVault}
+            onLoadSampleDemo={onLoadSampleDemo}
+          />
+
           {/* Priority Sleeper Holdings Spotlight */}
           <section
             aria-label="Top sleeper holdings spotlight"
@@ -451,7 +575,7 @@ export function PortfolioDashboardView({
               </div>
               <button
                 type="button"
-                onClick={onOpenLedger}
+                onClick={() => onOpenLedger(activeProfile ? { profileId: activeProfile.id } : undefined)}
                 className="text-xs font-semibold text-[#7DD3FC] hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
                 Full Ledger
@@ -460,7 +584,7 @@ export function PortfolioDashboardView({
             </div>
 
             {topPriorityCoins.length === 0 ? (
-              <p className="text-xs text-[#94A3B8] py-4">
+              <p className="text-xs text-[#94A3B8] py-3">
                 No sleeper coins flagged yet. Scan coins in the Batch Scanner to automatically
                 catch key dates and varieties.
               </p>
@@ -535,7 +659,9 @@ export function PortfolioDashboardView({
             </div>
 
             {stats.bySeries.length === 0 ? (
-              <p className="text-sm text-[#94A3B8] py-4">No coins logged yet.</p>
+              <p className="text-xs text-[#94A3B8] py-3">
+                No coins logged yet. Select a box above and tap <strong>Scan Box</strong> to begin.
+              </p>
             ) : (
               <div className="divide-y divide-[#232E40]">
                 {stats.bySeries.map((row, idx) => {
@@ -592,50 +718,6 @@ export function PortfolioDashboardView({
                 })}
               </div>
             )}
-          </section>
-
-          {/* Physical Containers (Boxes & Rolls) */}
-          <section
-            aria-label="Physical archive boxes and rolls"
-            className="pixel-panel p-5 sm:p-6 space-y-3.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <FolderOpen className="w-4 h-4 text-[#7DD3FC]" aria-hidden="true" />
-                <h2 className="font-display text-base sm:text-lg font-bold text-[#F1F5F9]">
-                  Boxes &amp; Rolls Inventory
-                </h2>
-              </div>
-              <span className="text-xs text-[#94A3B8]">Tap to resume scanning</span>
-            </div>
-
-            <div className="divide-y divide-[#232E40]">
-              {boxRollups.map(({ batch, stats: bStats }) => (
-                <div
-                  key={batch.id}
-                  className="py-3.5 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-[#F1F5F9] truncate">
-                      {batch.name}
-                    </div>
-                    <div className="text-xs text-[#94A3B8] truncate mt-0.5">
-                      {bStats.totalPieces} coins · Melt {formatCurrency(bStats.totalMeltFloor)} ·{' '}
-                      <span className="font-mono text-[#E2E8F0]">
-                        {formatPriceRange(bStats.totalLowEstimate, bStats.totalHighEstimate)}
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onStartScanning(batch.id)}
-                    className="pixel-btn-ghost min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-[#FBBF24] whitespace-nowrap cursor-pointer"
-                  >
-                    Scan Box
-                  </button>
-                </div>
-              ))}
-            </div>
           </section>
         </div>
 

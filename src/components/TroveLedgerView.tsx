@@ -16,6 +16,8 @@ import type {
   LusterRating,
   StrikeRating,
   TriageStatus,
+  VaultCollection,
+  VaultProfile,
 } from '../types/coin';
 import {
   buildEstateCsv,
@@ -24,13 +26,26 @@ import {
   formatDateMint,
   formatPriceRange,
 } from '../utils/numismatics';
+import {
+  filterCoinsByHierarchy,
+  getBatchHierarchyPath,
+  type DemoInventorySummary,
+} from '../utils/vaultHierarchy';
+import { DemoDataBanner } from './DemoDataBanner';
 
 interface TroveLedgerViewProps {
+  profiles: VaultProfile[];
+  collections: VaultCollection[];
   coins: CoinRecord[];
   batches: ArchiveBatch[];
+  demoSummary: DemoInventorySummary;
+  onClearDemoData: () => void;
   onUpdateCoin: (coin: CoinRecord) => void;
   onDeleteCoin: (coinId: string) => void;
   onGoToScanner: () => void;
+  onGoToPortfolio: () => void;
+  initialScope?: { profileId?: string; collectionId?: string; batchId?: string } | null;
+  onConsumeInitialScope?: () => void;
   initialSelectedCoinId?: string | null;
   onConsumeInitialSelectedCoin?: () => void;
   onOpenSmartMatch?: (queryText?: string, imageUrl?: string, imageLabel?: string) => void;
@@ -47,21 +62,38 @@ const TRIAGE_LABELS: Record<TriageStatus, string> = {
 };
 
 export function TroveLedgerView({
+  profiles,
+  collections,
   coins,
   batches,
+  demoSummary,
+  onClearDemoData,
   onUpdateCoin,
   onDeleteCoin,
   onGoToScanner,
+  onGoToPortfolio,
+  initialScope,
+  onConsumeInitialScope,
   initialSelectedCoinId,
   onConsumeInitialSelectedCoin,
   onOpenSmartMatch,
   compactLedger = false,
 }: TroveLedgerViewProps) {
   const [triageFilter, setTriageFilter] = useState<TriageFilter>('all');
+  const [profileFilter, setProfileFilter] = useState<string>('all');
+  const [collectionFilter, setCollectionFilter] = useState<string>('all');
   const [batchFilter, setBatchFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortMode, setSortMode] = useState<SortMode>('high_desc');
   const [selectedCoinId, setSelectedCoinId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialScope) return;
+    setProfileFilter(initialScope.profileId ?? 'all');
+    setCollectionFilter(initialScope.collectionId ?? 'all');
+    setBatchFilter(initialScope.batchId ?? 'all');
+    onConsumeInitialScope?.();
+  }, [initialScope, onConsumeInitialScope]);
 
   useEffect(() => {
     if (!initialSelectedCoinId) return;
@@ -69,39 +101,72 @@ export function TroveLedgerView({
     onConsumeInitialSelectedCoin?.();
   }, [initialSelectedCoinId, onConsumeInitialSelectedCoin]);
 
+  const batchPathById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const b of batches) {
+      map[b.id] = getBatchHierarchyPath(b.id, profiles, collections, batches).breadcrumb;
+    }
+    return map;
+  }, [batches, profiles, collections]);
+
   const batchNameById = useMemo(() => {
     const map: Record<string, string> = {};
     for (const b of batches) map[b.id] = b.name;
     return map;
   }, [batches]);
 
+  const filteredCollections = useMemo(
+    () =>
+      profileFilter === 'all'
+        ? collections
+        : collections.filter((c) => c.profileId === profileFilter),
+    [collections, profileFilter]
+  );
+
+  const filteredBatches = useMemo(() => {
+    return batches.filter((b) => {
+      if (profileFilter !== 'all' && b.profileId !== profileFilter) return false;
+      if (collectionFilter !== 'all' && b.collectionId !== collectionFilter) return false;
+      return true;
+    });
+  }, [batches, profileFilter, collectionFilter]);
+
+  const hierarchyCoins = useMemo(
+    () =>
+      filterCoinsByHierarchy(coins, batches, {
+        profileId: profileFilter,
+        collectionId: collectionFilter,
+        batchId: batchFilter,
+      }),
+    [coins, batches, profileFilter, collectionFilter, batchFilter]
+  );
+
   const counts = useMemo(() => {
     let sleepers = 0;
     let macro = 0;
     let bulk = 0;
-    for (const c of coins) {
+    for (const c of hierarchyCoins) {
       if (c.triageStatus === 'sleeper_hold') sleepers += 1;
       else if (c.triageStatus === 'needs_macro') macro += 1;
       else bulk += 1;
     }
-    return { all: coins.length, sleepers, macro, bulk };
-  }, [coins]);
+    return { all: hierarchyCoins.length, sleepers, macro, bulk };
+  }, [hierarchyCoins]);
 
   const filteredCoins = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = coins.filter((c) => {
+    const list = hierarchyCoins.filter((c) => {
       if (triageFilter !== 'all' && c.triageStatus !== triageFilter) return false;
-      if (batchFilter !== 'all' && c.batchId !== batchFilter) return false;
       if (!q) return true;
       const specName = COIN_SERIES_MAP[c.series]?.name.toLowerCase() ?? '';
-      const batchName = (batchNameById[c.batchId] ?? '').toLowerCase();
+      const batchPath = (batchPathById[c.batchId] ?? '').toLowerCase();
       return (
         String(c.year).includes(q) ||
         c.mintMark.toLowerCase().includes(q) ||
         specName.includes(q) ||
         c.varietyName.toLowerCase().includes(q) ||
         c.notes.toLowerCase().includes(q) ||
-        batchName.includes(q)
+        batchPath.includes(q)
       );
     });
 
@@ -113,7 +178,7 @@ export function TroveLedgerView({
     });
 
     return list;
-  }, [coins, triageFilter, batchFilter, searchQuery, sortMode, batchNameById]);
+  }, [hierarchyCoins, triageFilter, searchQuery, sortMode, batchPathById]);
 
   const selectedCoin = useMemo(
     () => coins.find((c) => c.id === selectedCoinId) ?? null,
@@ -161,6 +226,9 @@ export function TroveLedgerView({
 
   return (
     <div className="space-y-5">
+      {/* Demo Notice Banner */}
+      <DemoDataBanner demoSummary={demoSummary} onClearDemoData={onClearDemoData} compact />
+
       {/* Header + Export */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -168,8 +236,8 @@ export function TroveLedgerView({
             Trove Ledger
           </h1>
           <p className="text-sm text-[#A8B5C8] mt-1">
-            High-speed accession table across every roll and box. Filter sleeper holds separately from
-            common bulk silver.
+            High-speed accession table across every Profile, Collection, and Box. Filter sleeper
+            holds separately from common bulk silver.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -196,10 +264,7 @@ export function TroveLedgerView({
       </div>
 
       {/* Filter & Search Toolbar */}
-      <section
-        aria-label="Filter coin ledger"
-        className="pixel-panel p-4 space-y-3"
-      >
+      <section aria-label="Filter coin ledger" className="pixel-panel p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Segmented Triage Filter */}
           <div
@@ -231,48 +296,84 @@ export function TroveLedgerView({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 flex-1 sm:flex-initial justify-end">
-            <div className="relative flex-1 sm:w-56">
-              <Search
-                className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                aria-label="Search coins by year, series, box, or note"
-                placeholder="Search year, mint, series..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-xs sm:text-sm text-[#F1F5F9] placeholder-[#64748B] pixel-inset"
-              />
-            </div>
-
-            <select
-              aria-label="Filter by archive box"
-              value={batchFilter}
-              onChange={(e) => setBatchFilter(e.target.value)}
-              className="min-h-[38px] max-w-[190px] truncate text-xs sm:text-sm text-[#F1F5F9] pixel-inset px-2.5 py-1.5"
-            >
-              <option value="all">All Boxes &amp; Rolls</option>
-              {batches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Sort ledger entries"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              className="min-h-[38px] text-xs sm:text-sm text-[#F1F5F9] pixel-inset px-2.5 py-1.5"
-            >
-              <option value="high_desc">Highest Upside First</option>
-              <option value="recent">Recently Logged</option>
-              <option value="year_asc">Year (Oldest First)</option>
-              <option value="year_desc">Year (Newest First)</option>
-            </select>
+          <div className="relative flex-1 sm:flex-initial sm:w-64">
+            <Search
+              className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="Search coins by year, series, box, or note"
+              placeholder="Search year, mint, series..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-xs sm:text-sm text-[#F1F5F9] placeholder-[#64748B] pixel-inset"
+            />
           </div>
+        </div>
+
+        {/* Cascading Hierarchy Filters: Profile -> Collection -> Box + Sort */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[var(--border-inset)]">
+          <select
+            aria-label="Filter by profile"
+            value={profileFilter}
+            onChange={(e) => {
+              setProfileFilter(e.target.value);
+              setCollectionFilter('all');
+              setBatchFilter('all');
+            }}
+            className="min-h-[36px] max-w-[180px] truncate text-xs text-[#F1F5F9] pixel-inset px-2.5 py-1.5"
+          >
+            <option value="all">All Profiles</option>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by collection"
+            value={collectionFilter}
+            onChange={(e) => {
+              setCollectionFilter(e.target.value);
+              setBatchFilter('all');
+            }}
+            className="min-h-[36px] max-w-[180px] truncate text-xs text-[#F1F5F9] pixel-inset px-2.5 py-1.5"
+          >
+            <option value="all">All Collections</option>
+            {filteredCollections.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by archive box"
+            value={batchFilter}
+            onChange={(e) => setBatchFilter(e.target.value)}
+            className="min-h-[36px] max-w-[200px] truncate text-xs text-[#F1F5F9] pixel-inset px-2.5 py-1.5"
+          >
+            <option value="all">All Boxes &amp; Rolls</option>
+            {filteredBatches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Sort ledger entries"
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as SortMode)}
+            className="min-h-[36px] text-xs text-[#F1F5F9] pixel-inset px-2.5 py-1.5 ml-auto"
+          >
+            <option value="high_desc">Highest Upside First</option>
+            <option value="recent">Recently Logged</option>
+            <option value="year_asc">Year (Oldest First)</option>
+            <option value="year_desc">Year (Newest First)</option>
+          </select>
         </div>
       </section>
 
@@ -280,10 +381,12 @@ export function TroveLedgerView({
       {filteredCoins.length === 0 ? (
         <div className="pixel-panel p-10 text-center space-y-3">
           <h2 className="font-display text-lg font-bold text-[#FBBF24]">
-            No matching coins in this view
+            {coins.length === 0 ? 'Your Trove Ledger Is Clean' : 'No matching coins in this view'}
           </h2>
           <p className="text-sm text-[#A8B5C8] max-w-md mx-auto">
-            Clear your search filters or return to the optical scanner to log your next roll.
+            {coins.length === 0
+              ? 'Demo items are cleared and your ledger is ready for real coins. Head to the Batch Scanner or set up your Profiles & Boxes first.'
+              : 'Clear your search or hierarchy filters to see all cataloged coins.'}
           </p>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
             {onOpenSmartMatch && searchQuery.trim() && (
@@ -296,24 +399,36 @@ export function TroveLedgerView({
                 AI Smart Match &ldquo;{searchQuery.trim().slice(0, 24)}&rdquo;
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setTriageFilter('all');
-                setBatchFilter('all');
-                setSearchQuery('');
-              }}
-              className="pixel-btn-ghost min-h-[40px] px-4 py-2 text-xs font-semibold cursor-pointer"
-            >
-              Reset Filters
-            </button>
+            {coins.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setTriageFilter('all');
+                  setProfileFilter('all');
+                  setCollectionFilter('all');
+                  setBatchFilter('all');
+                  setSearchQuery('');
+                }}
+                className="pixel-btn-ghost min-h-[40px] px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Reset Filters
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onGoToPortfolio}
+                className="pixel-btn-ghost min-h-[40px] px-4 py-2 text-xs font-semibold text-[#7DD3FC] cursor-pointer"
+              >
+                Manage Profiles &amp; Boxes
+              </button>
+            )}
             {(!onOpenSmartMatch || !searchQuery.trim()) && (
               <button
                 type="button"
                 onClick={onGoToScanner}
                 className="pixel-btn-amber min-h-[40px] px-4 py-2 font-display text-xs font-bold cursor-pointer"
               >
-                Open Batch Scanner
+                {coins.length === 0 ? 'Scan Your First Coin' : 'Open Batch Scanner'}
               </button>
             )}
           </div>
@@ -327,7 +442,7 @@ export function TroveLedgerView({
                 <thead>
                   <tr className="border-b-2 border-[#2A3548] bg-[#0F141E] text-xs font-semibold text-[#94A3B8]">
                     <th className="py-3 px-4">Date &amp; Mint</th>
-                    <th className="py-3 px-4">Series &amp; Box</th>
+                    <th className="py-3 px-4">Series &amp; Vault Location</th>
                     <th className="py-3 px-4">Triage &amp; Variety</th>
                     <th className="py-3 px-4">Condition Band</th>
                     <th className="py-3 px-4 text-right">Qty</th>
@@ -351,8 +466,8 @@ export function TroveLedgerView({
                         </td>
                         <td className={cellPad}>
                           <div className="font-semibold text-[#F1F5F9]">{spec?.name ?? coin.series}</div>
-                          <div className="text-xs text-[#94A3B8] truncate max-w-[240px]">
-                            {batchNameById[coin.batchId] ?? 'Archive Box'}
+                          <div className="text-xs text-[#94A3B8] truncate max-w-[270px]">
+                            {batchPathById[coin.batchId] ?? batchNameById[coin.batchId] ?? 'Archive Box'}
                           </div>
                         </td>
                         <td className={cellPad}>

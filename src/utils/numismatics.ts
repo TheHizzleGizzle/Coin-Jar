@@ -4,6 +4,7 @@ import {
   SLEEPER_VARIETIES,
 } from '../data/numismaticCatalog';
 import type {
+  ArchiveBatch,
   CoinRecord,
   CoinSeriesId,
   CoinValuationResult,
@@ -13,6 +14,8 @@ import type {
   SleeperVariety,
   StrikeRating,
   ValuationBand,
+  VaultCollection,
+  VaultProfile,
 } from '../types/coin';
 
 export interface ValuationInput {
@@ -420,7 +423,15 @@ export function buildEstateCsv(coins: CoinRecord[], batchNameById: Record<string
 
 export interface NotebookLmDossierOptions {
   coins: CoinRecord[];
-  batches: Array<{ id: string; name: string; locationNote: string }>;
+  batches: Array<{
+    id: string;
+    name: string;
+    locationNote: string;
+    profileId?: string;
+    collectionId?: string;
+  }>;
+  profiles?: VaultProfile[];
+  collections?: VaultCollection[];
   silverSpotUsd?: number;
   generatedDate?: string;
 }
@@ -432,19 +443,34 @@ export interface NotebookLmDossierOptions {
 export function buildNotebookLmDossier({
   coins,
   batches,
+  profiles = [],
+  collections = [],
   silverSpotUsd = REFERENCE_SILVER_SPOT_USD,
   generatedDate = new Date().toISOString().slice(0, 10),
 }: NotebookLmDossierOptions): string {
   const stats = summarizeEstate(coins, silverSpotUsd);
+  const profileNameById: Record<string, string> = {};
+  for (const p of profiles) profileNameById[p.id] = p.name;
+  const collectionNameById: Record<string, string> = {};
+  for (const c of collections) collectionNameById[c.id] = c.name;
   const batchNameById: Record<string, string> = {};
-  for (const b of batches) batchNameById[b.id] = b.name;
+  const batchPathById: Record<string, string> = {};
+  for (const b of batches) {
+    batchNameById[b.id] = b.name;
+    const parts = [
+      b.profileId ? profileNameById[b.profileId] : undefined,
+      b.collectionId ? collectionNameById[b.collectionId] : undefined,
+      b.name,
+    ].filter(Boolean);
+    batchPathById[b.id] = parts.join(' › ');
+  }
 
   const priorityCoins = [...coins]
     .filter((c) => c.triageStatus === 'sleeper_hold' || c.triageStatus === 'needs_macro')
     .sort((a, b) => b.highEstimate * b.quantity - a.highEstimate * a.quantity);
 
   const lines: string[] = [
-    `# Mimi’s Keepsake Co. — Papa & Mimi’s Coin Portfolio Dossier`,
+    `# Mimi’s Keepsake Co. — Family Coin Portfolio Dossier`,
     ``,
     `- **Exported Date:** ${generatedDate}`,
     `- **Source Format:** NotebookLM / Gemini Notebook Archival Research Brief`,
@@ -470,13 +496,13 @@ export function buildNotebookLmDossier({
     for (const c of priorityCoins) {
       const spec = COIN_SERIES_MAP[c.series];
       const range = formatPriceRange(c.lowEstimate * c.quantity, c.highEstimate * c.quantity);
-      const box = batchNameById[c.batchId] ?? c.batchId;
+      const box = batchPathById[c.batchId] ?? batchNameById[c.batchId] ?? c.batchId;
       lines.push(
         `### ${formatDateMint(c.year, c.mintMark)} ${spec?.name ?? c.series} — ${range}`,
         `- **Status:** ${c.triageStatus === 'sleeper_hold' ? 'Sleeper Hold (Do Not Mix With Bulk)' : 'Needs 10x Macro Verification'}`,
         `- **Variety:** ${c.varietyName || 'Verify under loupe'}`,
         `- **Condition Band:** ${c.gradeBand} (${c.luster} luster, ${c.contactMarks} marks, ${c.strike} strike)`,
-        `- **Container:** ${box} (Qty: ${c.quantity})`,
+        `- **Vault Location:** ${box} (Qty: ${c.quantity})`,
         `- **Mint Mark Landmark:** ${spec ? `${spec.mintMarkTarget.clockPosition} — ${spec.mintMarkTarget.landmark}` : 'Verify reverse/obverse'}`,
         `- **Archivist Notes:** ${c.notes || 'None recorded.'}`,
         ``
@@ -493,12 +519,13 @@ export function buildNotebookLmDossier({
     );
   }
 
-  lines.push(``, `## 4. Physical Archive Containers (Boxes & Rolls)`, ``);
+  lines.push(``, `## 4. Vault Hierarchy (Profiles › Collections › Boxes)`, ``);
   for (const b of batches) {
     const boxCoins = coins.filter((c) => c.batchId === b.id);
     const boxStats = summarizeEstate(boxCoins, silverSpotUsd);
+    const label = batchPathById[b.id] || b.name;
     lines.push(
-      `- **${b.name}** (${b.locationNote || 'No location note'}): ${boxStats.totalPieces} coins, Honest Range ${formatPriceRange(
+      `- **${label}** (${b.locationNote || 'No location note'}): ${boxStats.totalPieces} coins, Honest Range ${formatPriceRange(
         boxStats.totalLowEstimate,
         boxStats.totalHighEstimate
       )}, Melt Floor ${formatCurrency(boxStats.totalMeltFloor)}`
@@ -516,7 +543,7 @@ export function buildNotebookLmDossier({
   for (const c of coins) {
     const spec = COIN_SERIES_MAP[c.series];
     const safeNotes = (c.notes || '').replace(/\|/g, '/').replace(/\n/g, ' ');
-    const safeBox = (batchNameById[c.batchId] ?? c.batchId).replace(/\|/g, '/');
+    const safeBox = (batchPathById[c.batchId] ?? batchNameById[c.batchId] ?? c.batchId).replace(/\|/g, '/');
     lines.push(
       `| ${formatDateMint(c.year, c.mintMark)} | ${spec?.shortName ?? c.series} | ${safeBox} | ${c.quantity} | ${c.triageStatus} | ${c.gradeBand} | ${formatPriceRange(
         c.lowEstimate * c.quantity,
@@ -540,27 +567,25 @@ export function buildNotebookLmDossier({
 }
 
 export interface ArchiveBackupPayload {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   exportedAt: string;
-  batches: Array<{
-    id: string;
-    ownerId: string;
-    name: string;
-    locationNote: string;
-    defaultSeries: CoinSeriesId;
-    createdAt: string;
-    updatedAt: string;
-  }>;
+  profiles?: VaultProfile[];
+  collections?: VaultCollection[];
+  batches: ArchiveBatch[];
   coins: CoinRecord[];
 }
 
 export function buildArchiveBackupJson(
-  batches: ArchiveBackupPayload['batches'],
-  coins: CoinRecord[]
+  batches: ArchiveBatch[],
+  coins: CoinRecord[],
+  profiles: VaultProfile[] = [],
+  collections: VaultCollection[] = []
 ): string {
   const payload: ArchiveBackupPayload = {
-    schemaVersion: 1,
+    schemaVersion: profiles.length > 0 || collections.length > 0 ? 2 : 1,
     exportedAt: new Date().toISOString(),
+    ...(profiles.length > 0 ? { profiles } : {}),
+    ...(collections.length > 0 ? { collections } : {}),
     batches,
     coins,
   };
@@ -575,11 +600,29 @@ export function parseArchiveBackupJson(raw: string): ArchiveBackupPayload {
     !Array.isArray(parsed.batches) ||
     !Array.isArray(parsed.coins)
   ) {
-    throw new Error('Invalid backup file: expected an Assay Ledger JSON export with batches and coins.');
+    throw new Error('Invalid backup file: expected a Mimi’s Keepsake Co. JSON export with batches and coins.');
   }
 
+  const validProfiles = Array.isArray(parsed.profiles)
+    ? parsed.profiles.filter(
+        (p: unknown): p is VaultProfile =>
+          Boolean(p) &&
+          typeof (p as Record<string, unknown>).id === 'string' &&
+          typeof (p as Record<string, unknown>).name === 'string'
+      )
+    : undefined;
+
+  const validCollections = Array.isArray(parsed.collections)
+    ? parsed.collections.filter(
+        (c: unknown): c is VaultCollection =>
+          Boolean(c) &&
+          typeof (c as Record<string, unknown>).id === 'string' &&
+          typeof (c as Record<string, unknown>).name === 'string'
+      )
+    : undefined;
+
   const validBatches = parsed.batches.filter(
-    (b: unknown): b is ArchiveBackupPayload['batches'][number] =>
+    (b: unknown): b is ArchiveBatch =>
       Boolean(b) &&
       typeof (b as Record<string, unknown>).id === 'string' &&
       typeof (b as Record<string, unknown>).name === 'string'
@@ -598,8 +641,10 @@ export function parseArchiveBackupJson(raw: string): ArchiveBackupPayload {
   }
 
   return {
-    schemaVersion: 1,
+    schemaVersion: validProfiles || validCollections ? 2 : 1,
     exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+    profiles: validProfiles,
+    collections: validCollections,
     batches: validBatches,
     coins: validCoins,
   };

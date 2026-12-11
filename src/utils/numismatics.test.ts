@@ -126,9 +126,10 @@ test('NotebookLM dossier includes executive summary, sleeper queue, table, and r
     silverSpotUsd: 35,
     generatedDate: '2026-12-11',
   });
-  assert.match(md, /# Mimi’s Keepsake Co\. — Papa & Mimi’s Coin Portfolio Dossier/);
+  assert.match(md, /# Mimi’s Keepsake Co\. — Family Coin Portfolio Dossier/);
   assert.match(md, /\$35\.00 \/ troy oz/);
   assert.match(md, /1916-D Mercury \(Winged Liberty\) Dime/);
+  assert.match(md, /## 4\. Vault Hierarchy \(Profiles › Collections › Boxes\)/);
   assert.match(md, /## 6\. Suggested Prompts to Ask Inside NotebookLM/);
 });
 

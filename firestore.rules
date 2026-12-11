@@ -42,6 +42,16 @@ service cloud.firestore {
         || existsAfter(/databases/$(database)/documents/users/$(userId));
     }
 
+    function vaultProfileExists(userId, profileId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/profiles/$(profileId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId)/profiles/$(profileId));
+    }
+
+    function vaultCollectionExists(userId, collectionId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/collections/$(collectionId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId)/collections/$(collectionId));
+    }
+
     function batchExists(userId, batchId) {
       return exists(/databases/$(database)/documents/users/$(userId)/batches/$(batchId))
         || existsAfter(/databases/$(database)/documents/users/$(userId)/batches/$(batchId));
@@ -61,18 +71,67 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidArchiveBatch(data, userId, batchId) {
+    function isValidVaultProfile(data, userId, profileId) {
       return data.keys().hasAll([
-          'id', 'ownerId', 'name', 'locationNote', 'defaultSeries', 'createdAt', 'updatedAt'
+          'id', 'ownerId', 'name', 'relationshipNote', 'isDemo', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'name', 'locationNote', 'defaultSeries', 'createdAt', 'updatedAt'
+          'id', 'ownerId', 'name', 'relationshipNote', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == profileId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.relationshipNote is string
+        && data.relationshipNote.size() <= 200
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVaultCollection(data, userId, collectionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'profileId', 'name', 'description', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'profileId', 'name', 'description', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == collectionId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.profileId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.description is string
+        && data.description.size() <= 200
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArchiveBatch(data, userId, batchId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'profileId', 'collectionId', 'name', 'locationNote',
+          'defaultSeries', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'profileId', 'collectionId', 'name', 'locationNote',
+          'defaultSeries', 'isDemo', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.id == batchId
         && isValidId(data.ownerId)
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
+        && isValidId(data.profileId)
+        && isValidId(data.collectionId)
         && data.name is string
         && data.name.size() >= 1
         && data.name.size() <= 80
@@ -81,6 +140,7 @@ service cloud.firestore {
         && data.defaultSeries is string
         && data.defaultSeries.size() >= 1
         && data.defaultSeries.size() <= 40
+        && data.isDemo is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -98,7 +158,7 @@ service cloud.firestore {
           'varietyCode', 'varietyName', 'isSleeper', 'triageStatus',
           'luster', 'contactMarks', 'strike', 'gradeBand',
           'lowEstimate', 'highEstimate', 'meltFloor', 'quantity',
-          'notes', 'createdAt', 'updatedAt'
+          'notes', 'isDemo', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.id == coinId
@@ -141,6 +201,7 @@ service cloud.firestore {
         && data.quantity <= 5000
         && data.notes is string
         && data.notes.size() <= 500
+        && (!('isDemo' in data) || data.isDemo is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -166,6 +227,73 @@ service cloud.firestore {
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId);
 
+      // --- Subcollection: /users/{userId}/profiles/{profileId} ---
+      match /profiles/{profileId} {
+        allow get: if isOwnerRead(userId) && isValidId(userId) && isValidId(profileId);
+        allow list: if isOwnerRead(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(profileId)
+          && isValidVaultProfile(incoming(), userId, profileId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(profileId)
+          && isValidVaultProfile(incoming(), userId, profileId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'relationshipNote', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['isDemo', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(profileId);
+      }
+
+      // --- Subcollection: /users/{userId}/collections/{collectionId} ---
+      match /collections/{collectionId} {
+        allow get: if isOwnerRead(userId) && isValidId(userId) && isValidId(collectionId);
+        allow list: if isOwnerRead(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(collectionId)
+          && isValidVaultCollection(incoming(), userId, collectionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && vaultProfileExists(userId, incoming().profileId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(collectionId)
+          && isValidVaultCollection(incoming(), userId, collectionId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['isDemo', 'updatedAt'])
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly(['profileId', 'updatedAt'])
+              && vaultProfileExists(userId, incoming().profileId)
+            )
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(collectionId);
+      }
+
       // --- Subcollection: /users/{userId}/batches/{batchId} ---
       match /batches/{batchId} {
         allow get: if isOwnerRead(userId) && isValidId(userId) && isValidId(batchId);
@@ -177,7 +305,9 @@ service cloud.firestore {
           && isValidArchiveBatch(incoming(), userId, batchId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && userProfileExists(userId);
+          && userProfileExists(userId)
+          && vaultProfileExists(userId, incoming().profileId)
+          && vaultCollectionExists(userId, incoming().collectionId);
 
         allow update: if isVerifiedOwner(userId)
           && isValidId(userId)
@@ -192,6 +322,12 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'locationNote', 'defaultSeries', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['locationNote', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['isDemo', 'updatedAt'])
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly(['profileId', 'collectionId', 'updatedAt'])
+              && vaultProfileExists(userId, incoming().profileId)
+              && vaultCollectionExists(userId, incoming().collectionId)
+            )
           );
 
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(batchId);

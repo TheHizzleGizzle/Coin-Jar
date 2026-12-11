@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private archivist profile anchoring personal coin batches and catalog records.",
+      "description": "Private archivist root document anchoring personal vault profiles, collections, boxes, and coin records.",
       "type": "object",
       "properties": {
         "uid": {
@@ -27,9 +27,9 @@
       },
       "required": ["uid", "displayName", "createdAt", "updatedAt"]
     },
-    "ArchiveBatch": {
-      "title": "ArchiveBatch",
-      "description": "A physical coin roll, estate box, or album folder being sorted in bulk.",
+    "VaultProfile": {
+      "title": "VaultProfile",
+      "description": "Top-level family estate or collector profile (e.g., Papa & Mimi, Personal Vault) organizing collections.",
       "type": "object",
       "properties": {
         "id": {
@@ -49,14 +49,12 @@
           "minLength": 1,
           "maxLength": 80
         },
-        "locationNote": {
+        "relationshipNote": {
           "type": "string",
           "maxLength": 200
         },
-        "defaultSeries": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40
+        "isDemo": {
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -67,7 +65,121 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "ownerId", "name", "locationNote", "defaultSeries", "createdAt", "updatedAt"]
+      "required": ["id", "ownerId", "name", "relationshipNote", "isDemo", "createdAt", "updatedAt"]
+    },
+    "VaultCollection": {
+      "title": "VaultCollection",
+      "description": "Logical grouping of physical boxes, albums, and rolls belonging to a specific VaultProfile.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "profileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "isDemo": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "profileId", "name", "description", "isDemo", "createdAt", "updatedAt"]
+    },
+    "ArchiveBatch": {
+      "title": "ArchiveBatch",
+      "description": "A physical coin roll, estate box, or album folder belonging to a VaultCollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "profileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "collectionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "locationNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "defaultSeries": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "isDemo": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "profileId",
+        "collectionId",
+        "name",
+        "locationNote",
+        "defaultSeries",
+        "isDemo",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "CoinRecord": {
       "title": "CoinRecord",
@@ -153,6 +265,9 @@
           "type": "string",
           "maxLength": 500
         },
+        "isDemo": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -192,9 +307,17 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private archivist root document owned strictly by the authenticated user."
     },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/VaultProfile" },
+      "description": "Named family vault profiles (e.g., Papa & Mimi) belonging to the archivist."
+    },
+    "/users/{userId}/collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/VaultCollection" },
+      "description": "Named coin collections inside a VaultProfile."
+    },
     "/users/{userId}/batches/{batchId}": {
       "schema": { "$ref": "#/entities/ArchiveBatch" },
-      "description": "Named estate boxes, bank rolls, and albums belonging to the archivist."
+      "description": "Named estate boxes, bank rolls, and albums belonging to a VaultCollection."
     },
     "/users/{userId}/coins/{coinId}": {
       "schema": { "$ref": "#/entities/CoinRecord" },

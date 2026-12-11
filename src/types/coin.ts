@@ -89,12 +89,36 @@ export interface CoinValuationResult {
   recommendedTriage: TriageStatus;
 }
 
-export interface ArchiveBatch {
+export interface VaultProfile {
   id: string;
   ownerId: string;
   name: string;
+  relationshipNote: string;
+  isDemo?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VaultCollection {
+  id: string;
+  ownerId: string;
+  profileId: string;
+  name: string;
+  description: string;
+  isDemo?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ArchiveBatch {
+  id: string;
+  ownerId: string;
+  profileId: string;
+  collectionId: string;
+  name: string;
   locationNote: string;
   defaultSeries: CoinSeriesId;
+  isDemo?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -119,6 +143,7 @@ export interface CoinRecord {
   meltFloor: number;
   quantity: number;
   notes: string;
+  isDemo?: boolean;
   /** Optional local-only image reference (never stored in Firestore) */
   localImageUrl?: string;
   createdAt: string;

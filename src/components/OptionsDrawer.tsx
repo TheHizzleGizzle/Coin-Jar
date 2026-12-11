@@ -10,10 +10,16 @@ import {
   Palette,
   RotateCcw,
   SlidersHorizontal,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { ArchiveBatch, CoinRecord } from '../types/coin';
+import type {
+  ArchiveBatch,
+  CoinRecord,
+  VaultCollection,
+  VaultProfile,
+} from '../types/coin';
 import {
   DEFAULT_PREFERENCES,
   THEME_OPTIONS,
@@ -25,6 +31,7 @@ import {
   buildNotebookLmDossier,
   parseArchiveBackupJson,
 } from '../utils/numismatics';
+import type { DemoInventorySummary } from '../utils/vaultHierarchy';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface OptionsDrawerProps {
@@ -32,9 +39,18 @@ interface OptionsDrawerProps {
   onClose: () => void;
   preferences: AppPreferences;
   onUpdatePreferences: (patch: Partial<AppPreferences>) => void;
+  profiles: VaultProfile[];
+  collections: VaultCollection[];
   coins: CoinRecord[];
   batches: ArchiveBatch[];
-  onImportBackup: (batches: ArchiveBatch[], coins: CoinRecord[]) => void;
+  demoSummary: DemoInventorySummary;
+  onImportBackup: (payload: {
+    profiles?: VaultProfile[];
+    collections?: VaultCollection[];
+    batches: ArchiveBatch[];
+    coins: CoinRecord[];
+  }) => void;
+  onClearDemoData: () => void;
   onResetSampleData: () => void;
 }
 
@@ -56,9 +72,13 @@ export function OptionsDrawer({
   onClose,
   preferences,
   onUpdatePreferences,
+  profiles,
+  collections,
   coins,
   batches,
+  demoSummary,
   onImportBackup,
+  onClearDemoData,
   onResetSampleData,
 }: OptionsDrawerProps) {
   const [copiedNotebook, setCopiedNotebook] = useState(false);
@@ -66,6 +86,7 @@ export function OptionsDrawer({
     type: 'ok' | 'err';
     message: string;
   } | null>(null);
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -78,6 +99,8 @@ export function OptionsDrawer({
     const md = buildNotebookLmDossier({
       coins,
       batches,
+      profiles,
+      collections,
       silverSpotUsd: preferences.silverSpotUsd,
     });
     const stamp = new Date().toISOString().slice(0, 10);
@@ -88,6 +111,8 @@ export function OptionsDrawer({
     const md = buildNotebookLmDossier({
       coins,
       batches,
+      profiles,
+      collections,
       silverSpotUsd: preferences.silverSpotUsd,
     });
     try {
@@ -106,7 +131,7 @@ export function OptionsDrawer({
   };
 
   const handleExportJson = () => {
-    const json = buildArchiveBackupJson(batches, coins);
+    const json = buildArchiveBackupJson(batches, coins, profiles, collections);
     const stamp = new Date().toISOString().slice(0, 10);
     downloadFile(json, `mimis-keepsake-co-backup-${stamp}.json`, 'application/json;charset=utf-8;');
   };
@@ -118,7 +143,12 @@ export function OptionsDrawer({
       try {
         const raw = typeof reader.result === 'string' ? reader.result : '';
         const parsed = parseArchiveBackupJson(raw);
-        onImportBackup(parsed.batches, parsed.coins);
+        onImportBackup({
+          profiles: parsed.profiles,
+          collections: parsed.collections,
+          batches: parsed.batches,
+          coins: parsed.coins,
+        });
         setImportStatus({
           type: 'ok',
           message: `Restored ${parsed.coins.length} coin lots across ${parsed.batches.length} boxes.`,
@@ -426,8 +456,50 @@ export function OptionsDrawer({
             )}
           </section>
 
-          {/* 5. Reset Controls */}
-          <section className="pt-4 border-t-2 border-[var(--border-inset)] space-y-2">
+          {/* 5. Demo Data & Vault Reset Controls */}
+          <section className="pt-4 border-t-2 border-[var(--border-inset)] space-y-3">
+            <div className="text-xs font-semibold text-[#F1F5F9]">Demo Data &amp; Vault Reset</div>
+
+            {demoSummary.hasAny && (
+              <div className="pixel-inset p-3.5 space-y-2.5 border border-[#F59E0B]/40">
+                <div className="text-xs text-[#FEF3C7] leading-relaxed">
+                  <strong>{demoSummary.coinPieceCount.toLocaleString()} demo coins</strong> and{' '}
+                  <strong>{demoSummary.batchCount} sample boxes</strong> are currently active.
+                  Clearing removes only demo items—your own real scans stay untouched.
+                </div>
+                {confirmClearDemo ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearDemoData();
+                        setConfirmClearDemo(false);
+                      }}
+                      className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-bold bg-[#EF4444] text-white cursor-pointer"
+                    >
+                      Confirm Clear Demo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearDemo(false)}
+                      className="text-xs text-[#94A3B8] px-2 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearDemo(true)}
+                    className="w-full min-h-[38px] rounded-xl bg-[#EF4444]/20 hover:bg-[#EF4444] border border-[#EF4444]/60 text-[#FCA5A5] hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    Clear All Demo Data
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
@@ -446,9 +518,9 @@ export function OptionsDrawer({
                       onResetSampleData();
                       setConfirmReset(false);
                     }}
-                    className="px-2.5 py-1 text-xs font-bold bg-[#EF4444] text-white cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[#F59E0B] text-[#0B0E14] cursor-pointer"
                   >
-                    Confirm Reset
+                    Load Sample Demo
                   </button>
                   <button
                     type="button"
@@ -462,9 +534,9 @@ export function OptionsDrawer({
                 <button
                   type="button"
                   onClick={() => setConfirmReset(true)}
-                  className="text-xs font-semibold text-[#FCA5A5] hover:underline cursor-pointer"
+                  className="text-xs font-semibold text-[#7DD3FC] hover:underline cursor-pointer"
                 >
-                  Restore Sample Estate
+                  Load Sample Demo Data
                 </button>
               )}
             </div>
